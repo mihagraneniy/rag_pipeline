@@ -1,13 +1,14 @@
 # src/api/router.py (в начале файла)
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
-from typing import Optional
+from typing import Optional, List
 import uuid
 import time
 
 from src.api.schemas import (
     DocumentUploadRequest, DocumentUploadResponse,
-    AskRequest, AskResponse, SourceInfo
+    AskRequest, AskResponse, SourceInfo,
+    BatchUploadResponse, FileUploadResult
 )
 from src.api.dependencies import get_llm_service
 from src.service.llm.service import LLMService
@@ -74,7 +75,8 @@ async def upload_document(
             chunks_count=len(chunks),
             document_id=doc_id
         )
-
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Upload error: {e}")
         raise HTTPException(
@@ -244,6 +246,94 @@ async def upload_file(
             status_code=500,
             detail=f"Failed to process file: {str(e)}"
         )
+
+@router.post("/upload/files", response_model=BatchUploadResponse)
+async def upload_files(
+    files: List[UploadFile] = File(..., description="Список файлов для загрузки"),
+    service: LLMService = Depends(get_llm_service)
+):
+    """Массовая загрузка документов в RAG."""
+
+    results = []
+    successful = 0
+    failed = 0
+
+    for file in files:
+        tmp_path = None
+
+        try:
+            allowed_extensions = {".txt", ".pdf", ".docx"}
+            ext = Path(file.filename).suffix.lower()
+
+            if ext not in allowed_extensions:
+                raise ValueError(f"Неподдерживаемый формат: {ext}")
+
+            content = await file.read()
+
+            if not content:
+                raise ValueError("Файл пустой")
+
+            with tempfile.NamedTemporaryFile(
+                delete=False, suffix=ext
+            ) as tmp_file:
+                tmp_file.write(content)
+                tmp_path = tmp_file.name
+
+            if ext == ".txt":
+                text = content.decode("utf-8-sig")
+
+            elif ext == ".pdf":
+                from pypdf import PdfReader
+                reader = PdfReader(tmp_path)
+                text = "\n".join(
+                    page.extract_text() or "" for page in reader.pages
+                )
+
+            else:
+                from docx import Document
+                doc = Document(tmp_path)
+                text = "\n".join(p.text for p in doc.paragraphs)
+
+            if not text.strip():
+                raise ValueError("Не удалось извлечь текст из файла")
+
+            upload_request = DocumentUploadRequest(
+                text=text,
+                source=file.filename
+            )
+
+            response = await upload_document(upload_request, service)
+
+            results.append(FileUploadResult(
+                filename=file.filename,
+                status="success",
+                chunks_count=response.chunks_count,
+                document_id=response.document_id
+            ))
+            successful += 1
+
+        except Exception as e:
+            logger.error(f"Batch upload error ({file.filename}): {e}")
+
+            results.append(FileUploadResult(
+                filename=file.filename,
+                status="error",
+                error=str(e)
+            ))
+            failed += 1
+
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+
+            await file.close()
+
+    return BatchUploadResponse(
+        total_files=len(files),
+        successful=successful,
+        failed=failed,
+        results=results
+    )
 
 # src/api/router.py
 

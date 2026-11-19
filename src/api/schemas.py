@@ -17,6 +17,23 @@ class DocumentUploadResponse(BaseModel):
     document_id: str = Field(..., description="Уникальный идентификатор документа")
 
 
+class FileUploadResult(BaseModel):
+    """Результат загрузки отдельного файла"""
+    filename: str
+    status: str
+    chunks_count: int = 0
+    document_id: Optional[str] = None
+    error: Optional[str] = None
+
+
+class BatchUploadResponse(BaseModel):
+    """Результат массовой загрузки"""
+    total_files: int
+    successful: int
+    failed: int
+    results: List[FileUploadResult]
+
+
 class AskRequest(BaseModel):
     """Запрос на вопрос к RAG-системе"""
     query: str = Field(..., description="Вопрос пользователя", min_length=1)

@@ -1,6 +1,7 @@
-
-import httpx
+﻿import httpx
 from typing import Any, Dict
+
+from src.core.config import settings
 
 
 class OllamaClient:
@@ -9,10 +10,10 @@ class OllamaClient:
     def __init__(
         self,
         base_url: str = "http://ollama:11434",
-        model: str = "qwen-rag",
+        model: str | None = None,
     ):
         self.base_url = base_url.rstrip("/")
-        self.model = model
+        self.model = model or settings.llm_model
 
     async def generate(
         self,
