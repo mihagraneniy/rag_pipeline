@@ -1,0 +1,41 @@
+services:
+  dev:
+    build:
+      context: .
+      dockerfile: .docker/Dockerfile
+    container_name: rag-dev
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+      - uv-cache:/root/.cache/uv
+    ports:
+      - "8000:8000"
+    stdin_open: true
+    tty: true
+    command: sleep infinity
+
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: rag-qdrant
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    volumes:
+      - qdrant-storage:/qdrant/storage
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: rag-ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama-storage:/root/.ollama
+      - "C:/Users/zhirnovaiu/.cache/lm-studio/models:/models:ro"
+      - "C:/Users/zhirnovaiu/rag_pipeline/Modelfile:/Modelfile:ro"
+    restart: unless-stopped
+
+volumes:
+  uv-cache:
+  qdrant-storage:
+  ollama-storage:

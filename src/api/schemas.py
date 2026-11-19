@@ -1,0 +1,41 @@
+# src/api/schemas.py (добавляем)
+
+from pydantic import BaseModel, Field
+from typing import Optional, List, Dict, Any
+
+
+class DocumentUploadRequest(BaseModel):
+    """Запрос на загрузку документа"""
+    text: str = Field(..., description="Текст документа", min_length=1)
+    source: Optional[str] = Field(None, description="Источник документа (название файла, ссылка и т.д.)")
+
+
+class DocumentUploadResponse(BaseModel):
+    """Ответ на загрузку документа"""
+    status: str = Field(..., description="Статус операции: success / error")
+    chunks_count: int = Field(..., description="Количество созданных чанков")
+    document_id: str = Field(..., description="Уникальный идентификатор документа")
+
+
+class AskRequest(BaseModel):
+    """Запрос на вопрос к RAG-системе"""
+    query: str = Field(..., description="Вопрос пользователя", min_length=1)
+    top_k: int = Field(default=5, ge=1, le=20, description="Количество возвращаемых чанков")
+    provider: str = Field(default="ollama", description="Провайдер LLM: openai или ollama")
+    document_id: Optional[str] = Field(None, description="Идентификатор документа для ограничения поиска")
+
+class SourceInfo(BaseModel):
+    """Информация об источнике (найденном чанке)"""
+    text: str = Field(..., description="Текст чанка")
+    score: float = Field(..., description="Оценка релевантности")
+    source: Optional[str] = Field(None, description="Источник документа")
+    chunk_index: Optional[int] = Field(None, description="Индекс чанка в документе")
+
+
+class AskResponse(BaseModel):
+    """Ответ RAG-системы"""
+    answer: str = Field(..., description="Сгенерированный ответ")
+    sources: List[SourceInfo] = Field(..., description="Источники, использованные для ответа")
+    model_used: str = Field(..., description="Использованная LLM-модель")
+    tokens_used: int = Field(..., description="Количество использованных токенов")
+    processing_time_ms: Optional[float] = Field(None, description="Время обработки в миллисекундах")
