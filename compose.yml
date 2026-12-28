@@ -4,7 +4,7 @@ services:
       context: .
       dockerfile: .docker/Dockerfile
     environment:
-      LLM_MODEL: minicpm-rag
+      LLM_MODEL: qwen-rag
     container_name: rag-dev
     working_dir: /workspace
     volumes:
