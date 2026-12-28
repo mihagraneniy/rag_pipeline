@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Линтер и тесты
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - run: uvx ruff check src tests
+      # Тестам дней 1–2 не нужен torch, поэтому ставим только нужное,
+      # а версии берём из uv.lock
+      - name: Установить зависимости тестов
+        run: |
+          uv export --frozen --no-hashes --no-emit-project -o constraints.txt
+          uv venv --clear .venv
+          uv pip install -c constraints.txt pydantic-settings pypdf python-docx tiktoken pytest
+      - run: .venv/bin/python -m pytest -v
+      - name: База знаний читается и режется
+        run: |
+          .venv/bin/python -m src.cli load
+          .venv/bin/python -m src.cli chunks -n 2
+
+  docker:
+    name: Docker-образ и Weaviate
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker compose config --quiet
+      - run: docker compose build api
+      - name: Образ читает базу знаний
+        run: docker compose run --rm --no-deps -T api python -m src.cli load
+      - name: Weaviate поднимается
+        run: docker compose up -d --wait --wait-timeout 120 weaviate
+      # TODO(день 3): поднять api и проверить /upload и /ask
+      - if: always()
+        run: docker compose down -v

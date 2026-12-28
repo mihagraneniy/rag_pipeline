@@ -1,4 +1,4 @@
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from qdrant_client.models import PointStruct, Filter, FieldCondition, MatchValue
 

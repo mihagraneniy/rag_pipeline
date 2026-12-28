@@ -16,3 +16,7 @@ dependencies = [
     "tiktoken>=0.14.0",
     "uvicorn[standard]>=0.54.0",
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

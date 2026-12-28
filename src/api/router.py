@@ -1,7 +1,7 @@
 # src/api/router.py (в начале файла)
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
-from typing import Optional, List
+from typing import List
 import uuid
 import time
 
@@ -13,6 +13,8 @@ from src.api.schemas import (
 from src.api.dependencies import get_llm_service
 from src.service.llm.service import LLMService
 from src.service.rag.chunking import Chunker
+from src.service.rag.loader import DocumentError, clean_text, parse_document
+from src.service.rag.schemas import Document
 from src.service.rag.hybrid_search import HybridSearch
 from src.service.rag.generation import RAGGeneration
 from src.core.logger import logger
@@ -24,65 +26,57 @@ chunker = Chunker()
 hybrid_search = HybridSearch()
 rag_generator = RAGGeneration()
 
-# src/api/router.py
+
+def index_document(document: Document) -> DocumentUploadResponse:
+    """Режет документ на чанки и сохраняет их в гибридный индекс."""
+    chunks = chunker.split_document(document)
+    hybrid_search.index_documents(
+        [chunk.text for chunk in chunks],
+        [
+            {
+                "source": chunk.source_name,
+                "chunk_index": chunk.chunk_id,
+                "document_id": chunk.document_id,
+            }
+            for chunk in chunks
+        ],
+    )
+    return DocumentUploadResponse(
+        status="success",
+        chunks_count=len(chunks),
+        document_id=document.document_id,
+    )
+
+
+async def index_file(file: UploadFile) -> DocumentUploadResponse:
+    """Читает загруженный файл и индексирует его. Плохой файл -> DocumentError."""
+    # TODO(день 3): постоянный document_id, чтобы повторная загрузка не плодила дубли
+    document = parse_document(await file.read(), str(uuid.uuid4()), file.filename or "unknown")
+    return index_document(document)
+
 
 @router.post("/upload", response_model=DocumentUploadResponse)
-async def upload_document(
-    request: DocumentUploadRequest,
-    service: LLMService = Depends(get_llm_service)
-):
-    """
-    Загрузка документа в RAG-систему.
+async def upload_document(request: DocumentUploadRequest):
+    """Загрузка текста: очистка, разбиение на чанки, индексация."""
+    text = clean_text(request.text)
+    if not text:
+        raise HTTPException(status_code=400, detail="в запросе нет текста")
 
-    Процесс:
-    1. Разбиваем текст на чанки
-    2. Генерируем эмбеддинги для каждого чанка
-    3. Сохраняем в Qdrant (векторы + текст + метаданные)
-    4. Индексируем для BM25
-    """
     try:
-        logger.info(f"Uploading document: source={request.source}")
-
-        # 1. Разбиваем текст на чанки
-        chunks = chunker.split_by_tokens(request.text)
-
-        if not chunks:
-            raise HTTPException(
-                status_code=400,
-                detail="Text is too short. Please provide at least 1 sentence."
+        return index_document(
+            Document(
+                document_id=str(uuid.uuid4()),
+                source_name=request.source or "unknown",
+                text=text,
             )
-
-        logger.info(f"Text split into {len(chunks)} chunks")
-
-        # 2. Создаём метаданные для каждого чанка
-        doc_id = str(uuid.uuid4())
-        metadata = [
-            {
-                "source": request.source or "unknown",
-                "chunk_index": i,
-                "document_id": doc_id
-            }
-            for i in range(len(chunks))
-        ]
-
-        # 3. Индексируем в гибридный поиск (Qdrant + BM25)
-        hybrid_search.index_documents(chunks, metadata)
-
-        logger.info(f"Document indexed: doc_id={doc_id}, chunks={len(chunks)}")
-
-        return DocumentUploadResponse(
-            status="success",
-            chunks_count=len(chunks),
-            document_id=doc_id
         )
-    except HTTPException:
-        raise
     except Exception as e:
         logger.error(f"Upload error: {e}")
         raise HTTPException(
             status_code=500,
             detail=f"Failed to upload document: {str(e)}"
         )
+
 
 @router.post("/ask", response_model=AskResponse)
 async def ask_question(
@@ -162,84 +156,15 @@ async def ask_question(
         )
 
 
-import tempfile
-import os
-from pathlib import Path
-
-# Для извлечения текста из разных форматов
-# pip install pypdf python-docx
-
 @router.post("/upload/file", response_model=DocumentUploadResponse)
 async def upload_file(
-    file: UploadFile = File(..., description="Файл для загрузки"),
-    service: LLMService = Depends(get_llm_service)
+    file: UploadFile = File(..., description="Файл .txt, .md, .pdf или .docx"),
 ):
-    """
-    Загрузка файла в RAG-систему.
-
-    Поддерживаемые форматы:
-    - .txt — текстовые файлы
-    - .pdf — PDF-документы
-    - .docx — Word-документы
-    """
+    """Загрузка одного файла в RAG-систему."""
     try:
-        # 1. Проверяем формат файла
-        allowed_extensions = ['.txt', '.pdf', '.docx']
-        ext = Path(file.filename).suffix.lower()
-
-        if ext not in allowed_extensions:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Unsupported file format: {ext}. Allowed: {allowed_extensions}"
-            )
-
-        # 2. Сохраняем файл во временную папку
-        with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp_file:
-            content = await file.read()
-            tmp_file.write(content)
-            tmp_path = tmp_file.name
-
-        # 3. Извлекаем текст в зависимости от формата
-        try:
-            if ext == '.txt':
-                with open(tmp_path, 'r', encoding='utf-8') as f:
-                    text = f.read()
-
-            elif ext == '.pdf':
-                from pypdf import PdfReader
-                reader = PdfReader(tmp_path)
-                text = ""
-                for page in reader.pages:
-                    text += page.extract_text() or ""
-
-            elif ext == '.docx':
-                from docx import Document
-                doc = Document(tmp_path)
-                text = "\n".join([p.text for p in doc.paragraphs])
-
-            else:
-                raise ValueError(f"Unsupported format: {ext}")
-
-        finally:
-            # Удаляем временный файл
-            os.unlink(tmp_path)
-
-        if not text.strip():
-            raise HTTPException(
-                status_code=400,
-                detail="File is empty or contains no readable text"
-            )
-
-        # 4. Отправляем текст на обработку
-        upload_request = DocumentUploadRequest(
-            text=text,
-            source=file.filename
-        )
-
-        return await upload_document(upload_request, service)
-
-    except HTTPException:
-        raise
+        return await index_file(file)
+    except DocumentError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.error(f"File upload error: {e}")
         raise HTTPException(
@@ -247,95 +172,40 @@ async def upload_file(
             detail=f"Failed to process file: {str(e)}"
         )
 
+
 @router.post("/upload/files", response_model=BatchUploadResponse)
 async def upload_files(
-    files: List[UploadFile] = File(..., description="Список файлов для загрузки"),
-    service: LLMService = Depends(get_llm_service)
+    files: List[UploadFile] = File(..., description="Файлы .txt, .md, .pdf или .docx"),
 ):
-    """Массовая загрузка документов в RAG."""
-
+    """Массовая загрузка: плохой файл не мешает остальным."""
     results = []
-    successful = 0
-    failed = 0
 
     for file in files:
-        tmp_path = None
-
+        filename = file.filename or "unknown"
         try:
-            allowed_extensions = {".txt", ".pdf", ".docx"}
-            ext = Path(file.filename).suffix.lower()
-
-            if ext not in allowed_extensions:
-                raise ValueError(f"Неподдерживаемый формат: {ext}")
-
-            content = await file.read()
-
-            if not content:
-                raise ValueError("Файл пустой")
-
-            with tempfile.NamedTemporaryFile(
-                delete=False, suffix=ext
-            ) as tmp_file:
-                tmp_file.write(content)
-                tmp_path = tmp_file.name
-
-            if ext == ".txt":
-                text = content.decode("utf-8-sig")
-
-            elif ext == ".pdf":
-                from pypdf import PdfReader
-                reader = PdfReader(tmp_path)
-                text = "\n".join(
-                    page.extract_text() or "" for page in reader.pages
-                )
-
-            else:
-                from docx import Document
-                doc = Document(tmp_path)
-                text = "\n".join(p.text for p in doc.paragraphs)
-
-            if not text.strip():
-                raise ValueError("Не удалось извлечь текст из файла")
-
-            upload_request = DocumentUploadRequest(
-                text=text,
-                source=file.filename
-            )
-
-            response = await upload_document(upload_request, service)
-
+            response = await index_file(file)
             results.append(FileUploadResult(
-                filename=file.filename,
+                filename=filename,
                 status="success",
                 chunks_count=response.chunks_count,
                 document_id=response.document_id
             ))
-            successful += 1
-
         except Exception as e:
-            logger.error(f"Batch upload error ({file.filename}): {e}")
-
+            logger.error(f"Batch upload error ({filename!r}): {e}")
             results.append(FileUploadResult(
-                filename=file.filename,
+                filename=filename,
                 status="error",
                 error=str(e)
             ))
-            failed += 1
 
-        finally:
-            if tmp_path and os.path.exists(tmp_path):
-                os.unlink(tmp_path)
-
-            await file.close()
-
+    successful = sum(result.status == "success" for result in results)
     return BatchUploadResponse(
         total_files=len(files),
         successful=successful,
-        failed=failed,
+        failed=len(files) - successful,
         results=results
     )
 
-# src/api/router.py
 
 @router.get("/rag/health")
 async def rag_health_check():
@@ -373,7 +243,7 @@ async def rag_health_check():
         from src.service.rag.bm25 import BM25Service
         bm25 = BM25Service()
         bm25.fit(["test"])
-        results = bm25.search("test", top_k=1)
+        bm25.search("test", top_k=1)
         health_status["bm25"] = "ok"
     except Exception as e:
         health_status["bm25"] = f"error: {str(e)}"

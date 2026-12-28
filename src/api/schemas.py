@@ -1,7 +1,7 @@
 # src/api/schemas.py (добавляем)
 
 from pydantic import BaseModel, Field
-from typing import Optional, List, Dict, Any
+from typing import Optional, List
 
 
 class DocumentUploadRequest(BaseModel):

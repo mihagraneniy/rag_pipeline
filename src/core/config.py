@@ -1,4 +1,6 @@
-﻿from pydantic_settings import BaseSettings, SettingsConfigDict
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -7,6 +9,9 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    # База знаний
+    knowledge_base_dir: Path = Path("knowledge_base")
 
     # Qdrant
     qdrant_url: str = "http://qdrant:6333"
@@ -17,8 +22,8 @@ class Settings(BaseSettings):
     embedding_dimension: int = 384
 
     # RAG
-    chunk_size: int = 512
-    chunk_overlap: int = 50
+    chunk_size: int = 400  # в токенах, целые пункты документа
+    chunk_overlap: int = 100
     top_k: int = 5
 
     # LLM

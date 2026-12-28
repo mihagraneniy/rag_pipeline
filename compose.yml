@@ -1,21 +1,48 @@
 services:
-  dev:
+  api:
     build:
       context: .
       dockerfile: .docker/Dockerfile
+    container_name: rag-api
+    # Код подключён с диска, API перезапускается при сохранении
+    command: uvicorn src.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir src
     environment:
-      LLM_MODEL: qwen-rag
-    container_name: rag-dev
-    working_dir: /workspace
+      LLM_MODEL: ${LLM_MODEL:-qwen-rag}
+      WATCHFILES_FORCE_POLLING: "true" # иначе на Windows правки не видны из контейнера
     volumes:
       - .:/workspace
-      - uv-cache:/root/.cache/uv
+      - model-cache:/root/.cache # модели embeddings, tiktoken, uv
     ports:
       - "8000:8000"
-    stdin_open: true
-    tty: true
-    command: sleep infinity
+    depends_on:
+      weaviate:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
 
+  weaviate:
+    image: cr.weaviate.io/semitechnologies/weaviate:1.39.0
+    container_name: rag-weaviate
+    command: ["--host", "0.0.0.0", "--port", "8080", "--scheme", "http"]
+    ports:
+      - "8080:8080" # REST
+      - "50051:50051" # gRPC, нужен weaviate-client v4
+    environment:
+      AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED: "true"
+      PERSISTENCE_DATA_PATH: /var/lib/weaviate
+      DEFAULT_VECTORIZER_MODULE: none # embeddings считаем сами
+      ENABLE_MODULES: ""
+      CLUSTER_HOSTNAME: node1
+    volumes:
+      - weaviate-storage:/var/lib/weaviate
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8080/v1/.well-known/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # Удалить на дне 3, когда код перейдёт на Weaviate (вместе с depends_on и томом)
   qdrant:
     image: qdrant/qdrant:latest
     container_name: rag-qdrant
@@ -33,11 +60,12 @@ services:
       - "11434:11434"
     volumes:
       - ollama-storage:/root/.ollama
-      - "C:/Users/zhirnovaiu/.cache/lm-studio/models:/models:ro"
-      - "C:/Users/zhirnovaiu/rag_pipeline/Modelfile:/Modelfile:ro"
+      - ${MODELS_DIR:-./models}:/models:ro # папка с .gguf, задаётся в .env
+      - ./Modelfile:/Modelfile:ro
     restart: unless-stopped
 
 volumes:
-  uv-cache:
+  model-cache:
+  weaviate-storage:
   qdrant-storage:
   ollama-storage:
