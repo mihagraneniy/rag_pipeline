@@ -16,10 +16,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.13"
-      - run: uvx ruff check src tests
+      - run: uvx ruff@0.17.8 check src tests
       # Тестам дней 1–2 не нужен torch, поэтому ставим только нужное,
       # а версии берём из uv.lock
       - name: Установить зависимости тестов
