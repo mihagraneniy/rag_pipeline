@@ -1,7 +1,7 @@
 # src/api/schemas.py (добавляем)
 
 from pydantic import BaseModel, Field
-from typing import Optional, List
+from typing import List, Literal, Optional
 
 
 class DocumentUploadRequest(BaseModel):
@@ -38,7 +38,9 @@ class AskRequest(BaseModel):
     """Запрос на вопрос к RAG-системе"""
     query: str = Field(..., description="Вопрос пользователя", min_length=1)
     top_k: int = Field(default=5, ge=1, le=20, description="Количество возвращаемых чанков")
-    provider: str = Field(default="ollama", description="Провайдер LLM: openai или ollama")
+    provider: Optional[Literal["local", "gigachat"]] = Field(
+        None, description="Модель: local (llama.cpp) или gigachat (API). Пусто — LLM_PROVIDER"
+    )
     document_id: Optional[str] = Field(None, description="Идентификатор документа для ограничения поиска")
 
 class SourceInfo(BaseModel):

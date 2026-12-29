@@ -1,26 +1,21 @@
 # rag_pipeline
 
 Учебный RAG: документы → чанки → векторная БД → поиск → ответ LLM с источниками.
-Всё работает локально в Docker, LLM запускается через Ollama.
+Всё работает локально в Docker, LLM — на выбор: локальная через llama.cpp или GigaChat API.
 
 ## Запуск
 
-Нужны Docker и модель в формате `.gguf`, путь к которой указан в `Modelfile`.
+Нужны Docker и модель: файл `.gguf` или ключ GigaChat.
 
-1. Скопируйте `.env.example` в `.env` и укажите в `MODELS_DIR` папку с моделями.
+1. Скопируйте `.env.example` в `.env` и укажите папку с моделями в `MODELS_DIR`
+   и файл внутри неё в `LOCAL_MODEL_FILE`. Для GigaChat — см. «Выбор модели».
 2. Поднимите сервисы. Первая сборка долгая: скачивается torch.
 
    ```
    docker compose up -d --build
    ```
 
-3. Один раз создайте модель в Ollama:
-
-   ```
-   docker compose exec ollama ollama create qwen-rag -f /Modelfile
-   ```
-
-4. Загрузите базу знаний в Weaviate:
+3. Загрузите базу знаний в Weaviate:
 
    ```
    docker compose exec api python -m src.cli index
@@ -29,6 +24,28 @@
 API и Swagger: http://localhost:8000/docs
 Состояние и число чанков в базе: http://localhost:8000/rag/health
 Первый старт API занимает несколько минут: скачивается модель embeddings.
+
+## Выбор модели
+
+| Провайдер | Где работает | Что нужно |
+|---|---|---|
+| `local` | llama.cpp на этой машине, документы её не покидают | файл `.gguf` и `COMPOSE_PROFILES=local` в `.env` |
+| `gigachat` | API Сбера | ключ и сертификат |
+
+По умолчанию отвечает `LLM_PROVIDER` из `.env`. Для одного вопроса модель можно выбрать
+полем `provider` в `/ask`. Что доступно и чего не хватает: http://localhost:8000/llm/providers
+
+**С GigaChat вопрос и найденные фрагменты документов уходят на серверы Сбера.** Поиск и embeddings
+всегда локальные. Если выбранная модель недоступна, `/ask` вернёт ошибку 503: сам на другую
+модель сервис не переключается.
+
+Как подключить GigaChat:
+
+1. Получите ключ авторизации в личном кабинете https://developers.sber.ru/studio и впишите его
+   в `.env`: `GIGACHAT_CREDENTIALS=...`. Файл `.env` в git не попадает.
+2. Скачайте «Russian Trusted Root CA» с https://www.gosuslugi.ru/crt, положите в `certs/`
+   и укажите имя файла в `GIGACHAT_CA_BUNDLE_FILE`.
+3. Перезапустите API: `docker compose restart api`.
 
 ## База знаний
 

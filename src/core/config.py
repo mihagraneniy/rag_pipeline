@@ -1,5 +1,7 @@
 from pathlib import Path
+from typing import Literal
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -30,8 +32,19 @@ class Settings(BaseSettings):
     chunk_overlap: int = 100
     top_k: int = 5
 
-    # LLM
-    llm_model: str = "qwen-rag"
+    # LLM: local — llama.cpp на этой машине, gigachat — внешний API Сбера
+    llm_provider: Literal["local", "gigachat"] = "local"
+
+    local_llm_url: str = "http://llm:8080"
+    local_model_file: str = ""  # путь к .gguf внутри MODELS_DIR
+    local_max_tokens: int = 1024
+    local_timeout: float = 300.0
+
+    gigachat_credentials: SecretStr = SecretStr("")  # ключ авторизации, только в .env
+    gigachat_scope: str = "GIGACHAT_API_PERS"
+    gigachat_model: str = "GigaChat-2"
+    gigachat_ca_bundle_file: str = ""  # корневой сертификат Минцифры
+    gigachat_timeout: float = 60.0
 
 
 settings = Settings()

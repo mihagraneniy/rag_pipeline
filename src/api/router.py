@@ -12,6 +12,7 @@ from src.api.schemas import (
     BatchUploadResponse, FileUploadResult
 )
 from src.api.dependencies import get_llm_service
+from src.service.llm.errors import LLMError
 from src.service.llm.service import LLMService
 from src.service.rag.loader import DocumentError, clean_text, parse_document
 from src.service.rag.schemas import Document
@@ -142,6 +143,8 @@ async def ask_question(
             processing_time_ms=round(processing_time, 2)
         )
 
+    except LLMError as e:
+        raise HTTPException(status_code=503, detail=str(e))
     except Exception as e:
         logger.error(f"Ask error: {e}")
         raise HTTPException(
@@ -199,6 +202,12 @@ async def upload_files(
         failed=len(files) - successful,
         results=results
     )
+
+
+@router.get("/llm/providers")
+async def llm_providers():
+    """Какие модели можно выбрать в /ask и почему какая-то недоступна."""
+    return await rag_generator.llm_service.describe()
 
 
 @router.get("/rag/health")

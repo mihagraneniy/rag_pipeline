@@ -14,7 +14,7 @@ class RAGGeneration:
         self,
         query: str,
         contexts: List[str],
-        provider: str = "ollama",
+        provider: str | None = None,
     ) -> Dict[str, Any]:
         """Формирует промпт и получает ответ от LLM."""
 

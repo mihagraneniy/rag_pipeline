@@ -27,7 +27,7 @@ jobs:
         run: |
           uv export --frozen --no-hashes --no-emit-project -o constraints.txt
           uv venv --clear .venv
-          uv pip install -c constraints.txt fastapi httpx python-multipart pydantic-settings pypdf python-docx tiktoken weaviate-client pytest
+          uv pip install -c constraints.txt fastapi gigachat httpx python-multipart pydantic-settings pypdf python-docx tiktoken weaviate-client pytest
       - run: .venv/bin/python -m pytest -v
       - name: База знаний читается и режется
         run: |

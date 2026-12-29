@@ -7,7 +7,6 @@ services:
     # Код подключён с диска, API перезапускается при сохранении
     command: uvicorn src.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir src
     environment:
-      LLM_MODEL: ${LLM_MODEL:-qwen-rag}
       WATCHFILES_FORCE_POLLING: "true" # иначе на Windows правки не видны из контейнера
     volumes:
       - .:/workspace
@@ -46,18 +45,19 @@ services:
       retries: 20
     restart: unless-stopped
 
-  ollama:
-    image: ollama/ollama:latest
-    container_name: rag-ollama
-    ports:
-      - "11434:11434"
+  # Локальная модель. Запускается, если в .env есть COMPOSE_PROFILES=local
+  llm:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    container_name: rag-llm
+    profiles: ["local"]
+    environment:
+      LLAMA_ARG_MODEL: /models/${LOCAL_MODEL_FILE:-model.gguf}
+      LLAMA_ARG_CTX_SIZE: ${LOCAL_N_CTX:-8192}
+      LLAMA_ARG_N_PARALLEL: 1 # весь контекст одному запросу
     volumes:
-      - ollama-storage:/root/.ollama
       - ${MODELS_DIR:-./models}:/models:ro # папка с .gguf, задаётся в .env
-      - ./Modelfile:/Modelfile:ro
     restart: unless-stopped
 
 volumes:
   model-cache:
   weaviate-storage:
-  ollama-storage:
