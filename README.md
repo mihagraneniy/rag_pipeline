@@ -20,15 +20,15 @@
    docker compose exec ollama ollama create qwen-rag -f /Modelfile
    ```
 
-4. Один раз, пока код работает на Qdrant (до дня 3), создайте коллекцию.
-   Без неё API не стартует.
+4. Загрузите базу знаний в Weaviate:
 
    ```
-   docker compose run --rm api python -c "from src.core.collection import create_collection; create_collection()"
-   docker compose restart api
+   docker compose exec api python -m src.cli index
    ```
 
 API и Swagger: http://localhost:8000/docs
+Состояние и число чанков в базе: http://localhost:8000/rag/health
+Первый старт API занимает несколько минут: скачивается модель embeddings.
 
 ## База знаний
 
@@ -48,17 +48,31 @@ docker compose run --rm --no-deps api python -m src.cli chunks --source ДС-3 -
   по предложениям.
 - Метаданные: `document_id`, `source_name`, `chunk_id`.
 
+## Weaviate
+
+- Коллекция `DocumentChunk` создаётся сама при старте API или команде `index`.
+- Embeddings считает `intfloat/multilingual-e5-small`, вектор строится от имени документа
+  и текста чанка: номер и дата соглашения часто есть только в имени.
+- `document_id` — имя файла. Повторная загрузка заменяет документ, дублей нет. Разные файлы
+  с одинаковым именем заменят друг друга.
+- После смены `EMBEDDING_MODEL` пересоздайте коллекцию. Команда удаляет из Weaviate всё,
+  в том числе документы, загруженные через API:
+
+  ```
+  docker compose exec api python -m src.cli index --recreate
+  ```
+
 ## Тесты
 
 ```
-docker compose run --rm --no-deps api uv run --frozen --with pytest pytest -v
+docker compose run --rm --no-deps api uv run --frozen --with pytest python -m pytest -v
 ```
 
 ## План
 
 - [x] День 1 — загрузка и очистка документов
 - [x] День 2 — чанки
-- [ ] День 3 — Weaviate вместо Qdrant, загрузка без дублей
+- [x] День 3 — Weaviate вместо Qdrant, загрузка без дублей
 - [ ] День 4 — поиск через Weaviate
 - [ ] День 5 — ответ со ссылками на источники
 - [ ] День 6 — порог релевантности

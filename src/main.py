@@ -1,20 +1,21 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
-from src.api.router import router, hybrid_search
+from src.api.router import router, retriever
 from src.core.logger import logger
 from fastapi.openapi.utils import get_openapi
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    logger.info("Восстановление BM25 из Qdrant...")
-    hybrid_search.restore_bm25()
-    logger.info("Восстановление BM25 завершено")
-
-    yield
+    retriever.open()
+    logger.info(f"api.ready chunks={retriever.store.count()}")
+    try:
+        yield
+    finally:
+        retriever.close()
 
 app = FastAPI(
     title="LLM Service",
-    description="Локальная RAG-система на базе Qdrant и Ollama",
+    description="Локальная RAG-система на базе Weaviate и Ollama",
     version="1.0.0",
     lifespan=lifespan,
 )

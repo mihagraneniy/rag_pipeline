@@ -44,9 +44,10 @@ class AskRequest(BaseModel):
 class SourceInfo(BaseModel):
     """Информация об источнике (найденном чанке)"""
     text: str = Field(..., description="Текст чанка")
-    score: float = Field(..., description="Оценка релевантности")
-    source: Optional[str] = Field(None, description="Источник документа")
-    chunk_index: Optional[int] = Field(None, description="Индекс чанка в документе")
+    score: float = Field(..., description="Близость к вопросу, 1 = совпадение")
+    document_id: str = Field(..., description="Идентификатор документа")
+    source_name: str = Field(..., description="Имя документа")
+    chunk_id: int = Field(..., description="Номер чанка в документе, с нуля")
 
 
 class AskResponse(BaseModel):

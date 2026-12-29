@@ -18,3 +18,7 @@ class Chunk(BaseModel):
     source_name: str
     chunk_id: int  # порядковый номер чанка внутри документа, с нуля
     text: str
+
+
+class RetrievedChunk(Chunk):
+    score: float  # косинусная близость к вопросу, 1 = совпадение

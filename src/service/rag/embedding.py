@@ -1,6 +1,4 @@
-from typing import List
-
-from sentence_transformers import SentenceTransformer
+"""Embeddings. Модели семейства e5 ждут разные префиксы для вопросов и документов."""
 
 from src.core.config import settings
 from src.core.logger import logger
@@ -9,31 +7,22 @@ from src.core.logger import logger
 class EmbeddingService:
     def __init__(self):
         self.model_name = settings.embedding_model
-        self.dimension = settings.embedding_dimension
         self.model = None
-        self._load_model()
 
-    def _load_model(self):
-        try:
-            self.model = SentenceTransformer(self.model_name)
-            logger.info(f"Embedding model loaded: {self.model_name}")
-        except Exception as e:
-            logger.error(f"Failed to load embedding model: {e}")
-            raise
+    def load(self) -> None:
+        # Импорт здесь: torch тяжёлый и не нужен тестам и командам load/chunks
+        from sentence_transformers import SentenceTransformer
 
-    def encode(self, text: str) -> List[float]:
-        if not self.model:
-            raise ValueError("Model not loaded")
+        self.model = SentenceTransformer(self.model_name)
+        logger.info(f"embed.model_loaded name={self.model_name}")
 
-        embedding = self.model.encode(text)
-        return embedding.tolist()
+    def encode_query(self, text: str) -> list[float]:
+        return self._encode([settings.embedding_query_prefix + text])[0]
 
-    def encode_batch(self, texts: List[str]) -> List[List[float]]:
-        if not self.model:
-            raise ValueError("Model not loaded")
+    def encode_passages(self, texts: list[str]) -> list[list[float]]:
+        return self._encode([settings.embedding_passage_prefix + text for text in texts])
 
-        embeddings = self.model.encode(texts)
-        return embeddings.tolist()
-
-    def get_dimension(self) -> int:
-        return self.dimension
+    def _encode(self, texts: list[str]) -> list[list[float]]:
+        if self.model is None:
+            raise RuntimeError("модель embeddings не загружена: сначала вызовите load()")
+        return self.model.encode(texts, normalize_embeddings=True).tolist()

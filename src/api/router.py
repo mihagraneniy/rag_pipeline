@@ -1,6 +1,7 @@
 # src/api/router.py (в начале файла)
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, Response, UploadFile, File
+from pathlib import PurePath
 from typing import List
 import uuid
 import time
@@ -12,46 +13,36 @@ from src.api.schemas import (
 )
 from src.api.dependencies import get_llm_service
 from src.service.llm.service import LLMService
-from src.service.rag.chunking import Chunker
 from src.service.rag.loader import DocumentError, clean_text, parse_document
 from src.service.rag.schemas import Document
-from src.service.rag.hybrid_search import HybridSearch
+from src.service.rag.retriever import Retriever
 from src.service.rag.generation import RAGGeneration
 from src.core.logger import logger
 
 router = APIRouter()
 
-# Инициализируем RAG-компоненты один раз
-chunker = Chunker()
-hybrid_search = HybridSearch()
+# Один экземпляр на приложение. Weaviate и модель подключаются в lifespan (src/main.py)
+retriever = Retriever()
 rag_generator = RAGGeneration()
 
 
 def index_document(document: Document) -> DocumentUploadResponse:
-    """Режет документ на чанки и сохраняет их в гибридный индекс."""
-    chunks = chunker.split_document(document)
-    hybrid_search.index_documents(
-        [chunk.text for chunk in chunks],
-        [
-            {
-                "source": chunk.source_name,
-                "chunk_index": chunk.chunk_id,
-                "document_id": chunk.document_id,
-            }
-            for chunk in chunks
-        ],
-    )
+    """Индексирует документ. Документ с тем же document_id заменяется."""
     return DocumentUploadResponse(
         status="success",
-        chunks_count=len(chunks),
+        chunks_count=retriever.index_document(document),
         document_id=document.document_id,
     )
 
 
 async def index_file(file: UploadFile) -> DocumentUploadResponse:
     """Читает загруженный файл и индексирует его. Плохой файл -> DocumentError."""
-    # TODO(день 3): постоянный document_id, чтобы повторная загрузка не плодила дубли
-    document = parse_document(await file.read(), str(uuid.uuid4()), file.filename or "unknown")
+    # id — имя файла, как и у документов из knowledge_base/: повторная загрузка
+    # заменяет документ, а не создаёт дубль
+    filename = PurePath(file.filename or "").name
+    if not filename:
+        raise DocumentError("у файла нет имени")
+    document = parse_document(await file.read(), filename, filename)
     return index_document(document)
 
 
@@ -62,10 +53,12 @@ async def upload_document(request: DocumentUploadRequest):
     if not text:
         raise HTTPException(status_code=400, detail="в запросе нет текста")
 
+    # Без source id зависит от текста, иначе все безымянные тексты затёрли бы друг друга
+    document_id = request.source or str(uuid.uuid5(uuid.NAMESPACE_URL, text))
     try:
         return index_document(
             Document(
-                document_id=str(uuid.uuid4()),
+                document_id=document_id,
                 source_name=request.source or "unknown",
                 text=text,
             )
@@ -87,7 +80,7 @@ async def ask_question(
     Задать вопрос RAG-системе.
 
     Процесс:
-    1. Гибридный поиск (Dense + BM25) с объединением через RRF
+    1. Семантический поиск в Weaviate
     2. Извлечение текстов найденных чанков
     3. Генерация ответа через LLM на основе контекста
     """
@@ -96,8 +89,8 @@ async def ask_question(
     try:
         logger.info(f"Question: {request.query[:100]}...")
 
-        # 1. Гибридный поиск
-        search_results = hybrid_search.search(
+        # 1. Семантический поиск
+        search_results = retriever.search(
             query=request.query,
             top_k=request.top_k,
             document_id=request.document_id,
@@ -116,7 +109,7 @@ async def ask_question(
         logger.info(f"Found {len(search_results)} relevant chunks")
 
         # 2. Извлекаем тексты чанков для контекста
-        contexts = [r["text"] for r in search_results]
+        contexts = [r.text for r in search_results]
 
         # 3. Генерируем ответ через LLM
         generation_result = await rag_generator.generate(
@@ -128,10 +121,11 @@ async def ask_question(
         # 4. Формируем список источников
         sources = [
             SourceInfo(
-                text=r["text"],
-                score=r["score"],
-                source=r["payload"].get("source"),
-                chunk_index=r["payload"].get("chunk_index")
+                text=r.text,
+                score=r.score,
+                document_id=r.document_id,
+                source_name=r.source_name,
+                chunk_id=r.chunk_id,
             )
             for r in search_results
         ]
@@ -208,44 +202,20 @@ async def upload_files(
 
 
 @router.get("/rag/health")
-async def rag_health_check():
-    """
-    Проверка работоспособности RAG-компонентов:
-    - Qdrant доступен
-    - Модель эмбеддинга загружена
-    """
-    health_status = {
-        "qdrant": "ok",
-        "embedding_model": "ok",
-        "bm25": "ok"
+def rag_health_check(response: Response):
+    """Доступен ли Weaviate и загружена ли модель embeddings. Если нет — код 503."""
+    model_ready = retriever.embedding.model is not None
+    health = {
+        "weaviate": "ok",
+        "chunks": None,
+        "embedding_model": retriever.embedding.model_name if model_ready else "не загружена",
     }
-
-    # Проверяем Qdrant
     try:
-        from src.service.rag.qdrant_service import QdrantService
-        qdrant = QdrantService()
-        collections = qdrant.client.get_collections()
-        health_status["qdrant"] = f"ok (collections: {len(collections.collections)})"
+        health["chunks"] = retriever.store.count()
     except Exception as e:
-        health_status["qdrant"] = f"error: {str(e)}"
+        logger.error(f"Health error: {e}")
+        health["weaviate"] = "error"
 
-    # Проверяем модель эмбеддинга
-    try:
-        from src.service.rag.embedding import EmbeddingService
-        embedding = EmbeddingService()
-        test_vector = embedding.encode("test")
-        health_status["embedding_model"] = f"ok (dimension: {len(test_vector)})"
-    except Exception as e:
-        health_status["embedding_model"] = f"error: {str(e)}"
-
-    # Проверяем BM25
-    try:
-        from src.service.rag.bm25 import BM25Service
-        bm25 = BM25Service()
-        bm25.fit(["test"])
-        bm25.search("test", top_k=1)
-        health_status["bm25"] = "ok"
-    except Exception as e:
-        health_status["bm25"] = f"error: {str(e)}"
-
-    return health_status
+    if health["weaviate"] != "ok" or not model_ready:
+        response.status_code = 503
+    return health

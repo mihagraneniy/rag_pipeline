@@ -13,13 +13,17 @@ class Settings(BaseSettings):
     # База знаний
     knowledge_base_dir: Path = Path("knowledge_base")
 
-    # Qdrant
-    qdrant_url: str = "http://qdrant:6333"
-    qdrant_collection_name: str = "documents"
+    # Weaviate
+    weaviate_host: str = "weaviate"
+    weaviate_port: int = 8080
+    weaviate_grpc_port: int = 50051
+    weaviate_collection: str = "DocumentChunk"  # с заглавной буквы: требование Weaviate
 
     # Embedding
-    embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
-    embedding_dimension: int = 384
+    # После смены модели нужен python -m src.cli index --recreate: старые векторы не подойдут
+    embedding_model: str = "intfloat/multilingual-e5-small"
+    embedding_query_prefix: str = "query: "
+    embedding_passage_prefix: str = "passage: "
 
     # RAG
     chunk_size: int = 400  # в токенах, целые пункты документа

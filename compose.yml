@@ -17,8 +17,12 @@ services:
     depends_on:
       weaviate:
         condition: service_healthy
-      qdrant:
-        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://localhost:8000/rag/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 600s # первый запуск скачивает модель embeddings
 
   weaviate:
     image: cr.weaviate.io/semitechnologies/weaviate:1.39.0
@@ -42,17 +46,6 @@ services:
       retries: 20
     restart: unless-stopped
 
-  # Удалить на дне 3, когда код перейдёт на Weaviate (вместе с depends_on и томом)
-  qdrant:
-    image: qdrant/qdrant:latest
-    container_name: rag-qdrant
-    ports:
-      - "6333:6333"
-      - "6334:6334"
-    volumes:
-      - qdrant-storage:/qdrant/storage
-    restart: unless-stopped
-
   ollama:
     image: ollama/ollama:latest
     container_name: rag-ollama
@@ -67,5 +60,4 @@ services:
 volumes:
   model-cache:
   weaviate-storage:
-  qdrant-storage:
   ollama-storage:

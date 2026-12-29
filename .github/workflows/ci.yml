@@ -20,13 +20,14 @@ jobs:
         with:
           python-version: "3.13"
       - run: uvx ruff@0.17.8 check src tests
-      # Тестам дней 1–2 не нужен torch, поэтому ставим только нужное,
+      - run: uv lock --check
+      # Тестам не нужен torch, поэтому ставим только нужное,
       # а версии берём из uv.lock
       - name: Установить зависимости тестов
         run: |
           uv export --frozen --no-hashes --no-emit-project -o constraints.txt
           uv venv --clear .venv
-          uv pip install -c constraints.txt pydantic-settings pypdf python-docx tiktoken pytest
+          uv pip install -c constraints.txt fastapi httpx python-multipart pydantic-settings pypdf python-docx tiktoken weaviate-client pytest
       - run: .venv/bin/python -m pytest -v
       - name: База знаний читается и режется
         run: |
@@ -45,6 +46,24 @@ jobs:
         run: docker compose run --rm --no-deps -T api python -m src.cli load
       - name: Weaviate поднимается
         run: docker compose up -d --wait --wait-timeout 120 weaviate
-      # TODO(день 3): поднять api и проверить /upload и /ask
+      - name: Хранилище работает с настоящим Weaviate
+        run: |
+          docker compose run --rm -T -e WEAVIATE_TESTS=1 api \
+            uv run --frozen --with pytest python -m pytest -v tests/test_weaviate_store.py
+      - name: API стартует на пустой базе
+        run: docker compose up -d --wait --wait-timeout 600 api
+      - name: Повторная загрузка не создаёт дублей
+        run: |
+          chunks() { curl -fsS localhost:8000/rag/health | jq -e .chunks; }
+          test "$(chunks)" = 0
+          docker compose exec -T api python -m src.cli index
+          first=$(chunks)
+          docker compose exec -T api python -m src.cli index
+          curl -fsS -F "files=@knowledge_base/$(ls knowledge_base | grep ДС-3_к_договору_48)" \
+            localhost:8000/upload/files | jq -e '.failed == 0'
+          echo "было $first, стало $(chunks)"
+          test "$first" -gt 0 && test "$(chunks)" = "$first"
+      - if: failure()
+        run: docker compose logs api weaviate --tail 100
       - if: always()
         run: docker compose down -v

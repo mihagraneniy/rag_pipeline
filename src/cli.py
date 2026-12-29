@@ -1,7 +1,8 @@
-"""Команды для проверки базы знаний без запуска API, моделей и векторной БД.
+"""Команды для работы с базой знаний. load и chunks не требуют моделей и Weaviate.
 
 python -m src.cli load                          — список документов и их длина (день 1)
 python -m src.cli chunks [--source ДС-3] [-n 3]  — сводка по чанкам и примеры (день 2)
+python -m src.cli index [--recreate]            — загрузить базу знаний в Weaviate (день 3)
 """
 
 import argparse
@@ -49,6 +50,37 @@ def cmd_chunks(source: str, limit: int) -> int:
     return 0
 
 
+def cmd_index(recreate: bool) -> int:
+    from src.service.rag.retriever import Retriever
+
+    documents = load_documents(settings.knowledge_base_dir)
+    if not documents:
+        print("Документов нет: проверьте базу знаний")
+        return 1
+
+    retriever = Retriever()
+    retriever.open()
+    try:
+        if recreate:
+            retriever.store.drop_collection()
+            retriever.store.ensure_collection()
+
+        failed = 0
+        print(f"{'чанков':>7} {'в базе':>7}  документ")
+        for document in documents:
+            sent = retriever.index_document(document)
+            # Спрашиваем саму базу, а не верим ответу на запись
+            stored = retriever.store.count(document.document_id)
+            failed += sent != stored
+            print(f"{sent:>7} {stored:>7}  {document.document_id}")
+        print(f"Всего чанков в Weaviate: {retriever.store.count()}")
+        if failed:
+            print(f"Не совпало число чанков у документов: {failed}")
+        return 1 if failed else 0
+    finally:
+        retriever.close()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m src.cli", description="Проверка базы знаний")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -56,10 +88,14 @@ def main(argv: list[str] | None = None) -> int:
     chunks = commands.add_parser("chunks", help="сводка по чанкам и примеры")
     chunks.add_argument("--source", default="", help="часть имени файла")
     chunks.add_argument("-n", type=int, default=3, help="сколько примеров показать")
+    index = commands.add_parser("index", help="загрузить базу знаний в Weaviate")
+    index.add_argument("--recreate", action="store_true", help="сначала удалить коллекцию")
     args = parser.parse_args(argv)
 
     if args.command == "load":
         return cmd_load()
+    if args.command == "index":
+        return cmd_index(args.recreate)
     return cmd_chunks(args.source, args.n)
 
 
