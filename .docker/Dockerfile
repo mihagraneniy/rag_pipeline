@@ -1,11 +1,7 @@
 FROM python:3.13-slim
 
-# Компилятор нужен пакетам, у которых нет готовых сборок
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    && rm -rf /var/lib/apt/lists/*
 # Копируем uv из официального Docker-образа
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /uvx /bin/
 
 WORKDIR /workspace
 

@@ -1,9 +1,11 @@
-"""Хранилище чанков в Weaviate: коллекция, запись без дублей, поиск по вектору."""
+"""Хранилище чанков в Weaviate: коллекция, запись без дублей, гибридный поиск."""
+
+import math
 
 import weaviate
 from weaviate.classes.config import Configure, DataType, Property, Tokenization
 from weaviate.classes.data import DataObject
-from weaviate.classes.query import Filter, MetadataQuery
+from weaviate.classes.query import Filter, HybridFusion
 from weaviate.util import generate_uuid5
 
 from src.core.config import settings
@@ -11,6 +13,10 @@ from src.core.logger import logger
 from src.service.rag.schemas import Chunk, RetrievedChunk
 
 BATCH_SIZE = 100
+
+
+def cosine(a: list[float], b: list[float]) -> float:
+    return math.sumprod(a, b) / (math.hypot(*a) * math.hypot(*b))
 
 
 class WeaviateStore:
@@ -107,17 +113,30 @@ class WeaviateStore:
         return result.total_count or 0
 
     def search(
-        self, vector: list[float], limit: int, document_id: str | None = None
+        self,
+        query: str,
+        vector: list[float],
+        limit: int,
+        alpha: float,
+        document_id: str | None = None,
     ) -> list[RetrievedChunk]:
-        """Ближайшие чанки. score — косинусная близость, 1 = совпадение."""
-        response = self.collection.query.near_vector(
-            near_vector=vector,
+        """Гибридный поиск: вектор ловит смысл, BM25 — точные номера вроде «48-П».
+
+        Оценка гибридного поиска относительная: у лучшего чанка она высокая даже
+        на вопрос не по теме. Поэтому score считаем отдельно, как косинусную близость.
+        """
+        response = self.collection.query.hybrid(
+            query=query,
+            vector=vector,
+            alpha=alpha,
             limit=limit,
             filters=self._document_filter(document_id),
-            return_metadata=MetadataQuery(distance=True),
+            query_properties=["text", "source_name"],
+            fusion_type=HybridFusion.RELATIVE_SCORE,
+            include_vector=True,
         )
         return [
-            RetrievedChunk(**item.properties, score=1 - item.metadata.distance)
+            RetrievedChunk(**item.properties, score=cosine(vector, item.vector["default"]))
             for item in response.objects
         ]
 

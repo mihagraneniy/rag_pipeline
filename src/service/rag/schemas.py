@@ -1,5 +1,7 @@
 """Модели, которые ходят между этапами пайплайна."""
 
+from typing import Literal
+
 from pydantic import BaseModel
 
 
@@ -21,4 +23,28 @@ class Chunk(BaseModel):
 
 
 class RetrievedChunk(Chunk):
+    """Найденный чанк. Порядок в выдаче задаёт гибридный поиск, а не score."""
+
     score: float  # косинусная близость к вопросу, 1 = совпадение
+
+
+class Source(RetrievedChunk):
+    number: int  # номер фрагмента, на него ссылается ответ: [1]
+    cited: bool  # модель сослалась на этот фрагмент
+
+
+# weak_context     — ничего похожего на вопрос не нашлось, LLM не вызывалась
+# not_in_documents — модель прочитала фрагменты и не нашла в них ответа
+# no_citations     — модель ответила без ссылок, такому ответу верить нельзя
+Reason = Literal["weak_context", "not_in_documents", "no_citations"]
+
+
+class RAGAnswer(BaseModel):
+    answer: str
+    grounded: bool  # ответ ссылается на найденные фрагменты
+    reason: Reason | None = None  # почему grounded = false
+    best_score: float | None = None
+    sources: list[Source] = []
+    model: str | None = None
+    tokens: int = 0
+    ms: float = 0

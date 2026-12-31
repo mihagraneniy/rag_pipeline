@@ -82,7 +82,7 @@ def network(monkeypatch):
 
 
 def generate(provider: str | None = None) -> dict:
-    return asyncio.run(LLMService().generate("вопрос", provider))
+    return asyncio.run(LLMService().generate("вопрос", provider=provider))
 
 
 def test_provider_from_settings_and_from_request(network, monkeypatch) -> None:
@@ -96,15 +96,16 @@ def test_provider_from_settings_and_from_request(network, monkeypatch) -> None:
 def test_gigachat_reuses_token(network) -> None:
     async def twice():
         service = LLMService()
-        await service.generate("раз", "gigachat")
-        await service.generate("два", "gigachat")
+        await service.generate("раз", system="правила", provider="gigachat")
+        await service.generate("два", provider="gigachat")
         await service.close()
 
     asyncio.run(twice())
     paths = [request.url.path for request in network["requests"]]
     assert sum(path.endswith("/oauth") for path in paths) == 1
     prompts = [json.loads(r.content) for r in network["requests"] if "chat" in r.url.path]
-    assert [p["messages"][0]["content"] for p in prompts] == ["раз", "два"]
+    assert [[m["role"] for m in p["messages"]] for p in prompts] == [["system", "user"], ["user"]]
+    assert [p["messages"][-1]["content"] for p in prompts] == ["раз", "два"]
 
 
 def test_gigachat_without_key_makes_no_requests(network, monkeypatch) -> None:
@@ -166,12 +167,12 @@ def test_describe_explains_what_is_missing(network, monkeypatch) -> None:
 
 def test_ask_returns_503_and_does_not_switch_provider(network, monkeypatch) -> None:
     chunk = RetrievedChunk(document_id="a", source_name="a", chunk_id=0, text="т", score=0.9)
-    monkeypatch.setattr(api.retriever, "search", lambda **_: [chunk])
-    monkeypatch.setattr(api.rag_generator, "llm_service", LLMService())
+    monkeypatch.setattr(api.pipeline.retriever, "search", lambda *_: [chunk])
+    monkeypatch.setattr(api.pipeline, "llm", LLMService())
     network["chat"] = httpx.ConnectError("нет сети")
     request = AskRequest(query="вопрос", provider="gigachat")
     with pytest.raises(HTTPException) as error:
-        asyncio.run(api.ask_question(request, service=None))
+        asyncio.run(api.ask_question(request))
     assert error.value.status_code == 503
     assert not any(r.url.host == "llm" for r in network["requests"])
 

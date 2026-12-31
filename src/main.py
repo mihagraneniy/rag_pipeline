@@ -1,22 +1,22 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
-from src.api.router import rag_generator, retriever, router
+from src.api.router import pipeline, router
 from src.core.logger import logger
 from fastapi.openapi.utils import get_openapi
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    retriever.open()
-    logger.info(f"api.ready chunks={retriever.store.count()}")
+    pipeline.retriever.open()
+    logger.info(f"api.ready chunks={pipeline.retriever.store.count()}")
     try:
         yield
     finally:
-        await rag_generator.llm_service.close()
-        retriever.close()
+        await pipeline.llm.close()
+        pipeline.retriever.close()
 
 app = FastAPI(
-    title="LLM Service",
-    description="Локальная RAG-система на базе Weaviate, llama.cpp и GigaChat",
+    title="rag_pipeline",
+    description="RAG-система на базе Weaviate, llama.cpp и GigaChat",
     version="1.0.0",
     lifespan=lifespan,
 )

@@ -3,6 +3,7 @@
 import time
 from pathlib import PurePath
 
+from src.core.config import settings
 from src.core.logger import logger
 from src.service.rag.chunking import Chunker
 from src.service.rag.embedding import EmbeddingService
@@ -54,12 +55,22 @@ class Retriever:
         return len(chunks)
 
     def search(
-        self, query: str, top_k: int = 5, document_id: str | None = None
+        self,
+        query: str,
+        top_k: int = 8,
+        document_id: str | None = None,
+        alpha: float | None = None,
     ) -> list[RetrievedChunk]:
-        """Семантический поиск. На пустой базе возвращает пустой список."""
+        """Гибридный поиск: по смыслу и по словам. На пустой базе — пустой список."""
         if not query.strip():
             return []
-        found = self.store.search(self.embedding.encode_query(query), top_k, document_id)
-        best = f"{found[0].score:.3f}" if found else "-"
+        found = self.store.search(
+            query,
+            self.embedding.encode_query(query),
+            top_k,
+            settings.search_alpha if alpha is None else alpha,
+            document_id,
+        )
+        best = f"{max(chunk.score for chunk in found):.3f}" if found else "-"
         logger.info(f"retrieve.done top_k={top_k} found={len(found)} best_score={best}")
         return found

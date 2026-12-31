@@ -30,7 +30,11 @@ class Settings(BaseSettings):
     # RAG
     chunk_size: int = 400  # в токенах, целые пункты документа
     chunk_overlap: int = 100
-    top_k: int = 5
+    top_k: int = 8
+    search_alpha: float = 0.5  # 1 — только смысл, 0 — только слова (BM25)
+    min_relevance: float = 0.8  # ниже — честный отказ без вызова LLM
+    max_context_tokens: int = 5500  # фрагменты; ещё нужно место на промпт и ответ
+    max_upload_mb: int = 10
 
     # LLM: local — llama.cpp на этой машине, gigachat — внешний API Сбера
     llm_provider: Literal["local", "gigachat"] = "local"

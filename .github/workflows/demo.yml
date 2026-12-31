@@ -1,0 +1,60 @@
+# Полный цикл с настоящей моделью: llama.cpp в Docker отвечает на demo-вопросы.
+# Ответы видны на странице запуска (Summary) и в артефакте demo_answers.
+name: Demo
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "src/service/**"
+      - "src/evaluation/**"
+      - "knowledge_base/**"
+      - "compose.yml"
+      - ".github/workflows/demo.yml"
+
+concurrency:
+  group: demo-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  COMPOSE_PROFILES: local
+  MODELS_DIR: ./models
+  LOCAL_MODEL_FILE: Qwen3-4B-Q4_K_M.gguf
+
+jobs:
+  demo:
+    name: Ответы локальной модели
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      # Запас места: образ с torch и модель вместе занимают больше 10 ГБ
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+      - uses: actions/cache@v6
+        with:
+          path: models
+          key: ${{ env.LOCAL_MODEL_FILE }}
+      - name: Скачать модель
+        run: |
+          mkdir -p models
+          test -f "models/$LOCAL_MODEL_FILE" || curl -fL --retry 5 -o "models/$LOCAL_MODEL_FILE" \
+            "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/$LOCAL_MODEL_FILE"
+      # Настройки приложение читает из .env в смонтированной папке
+      - run: printf 'LLM_PROVIDER=local\nLOCAL_MODEL_FILE=%s\n' "$LOCAL_MODEL_FILE" > .env
+      - run: docker compose up -d --build --wait --wait-timeout 900
+      - run: docker compose exec -T api python -m src.cli index
+      - name: Ответ через API
+        run: |
+          curl -fsS localhost:8000/ask -H 'Content-Type: application/json' \
+            -d '{"query": "В каком суде рассматриваются споры по договору 48-П?"}' \
+            | tee answer.json | jq -e '.grounded and (.sources | any(.cited))'
+      - run: docker compose exec -T api python -m src.cli demo --output demo_answers.md
+      - if: always()
+        run: test -f demo_answers.md && cat demo_answers.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: demo_answers
+          path: demo_answers.md
+      - if: failure()
+        run: docker compose logs --tail 100

@@ -48,19 +48,19 @@ class GigaChatClient:
             )
         return self._client
 
-    async def generate(self, prompt: str, temperature: float = 0.3) -> Dict[str, Any]:
+    async def generate(
+        self, prompt: str, system: str | None = None, temperature: float = 0.1
+    ) -> Dict[str, Any]:
         """Отправляет запрос модели и возвращает результат."""
         reason = await self.status()
         if reason:
             raise LLMError(f"GigaChat недоступен: {reason}")
 
+        messages = [{"role": "user", "content": prompt}]
+        if system:
+            messages.insert(0, {"role": "system", "content": system})
         try:
-            result = await self._sdk().achat(
-                {
-                    "messages": [{"role": "user", "content": prompt}],
-                    "temperature": temperature,
-                }
-            )
+            result = await self._sdk().achat({"messages": messages, "temperature": temperature})
         except (GigaChatException, httpx.HTTPError, OSError) as exc:
             # Только тип и код: в тексте ошибок SDK есть адреса и заголовки
             code = getattr(exc, "status_code", None)

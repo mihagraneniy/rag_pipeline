@@ -63,6 +63,18 @@ jobs:
             localhost:8000/upload/files | jq -e '.failed == 0'
           echo "было $first, стало $(chunks)"
           test "$first" -gt 0 && test "$(chunks)" = "$first"
+      - name: Поиск находит нужные документы
+        shell: bash # с pipefail: tee не скроет ошибку
+        run: |
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          docker compose exec -T api python -m src.cli eval --min-recall 0.9 --compare \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - name: Вопрос не по теме получает отказ без LLM
+        run: |
+          curl -fsS localhost:8000/ask -H 'Content-Type: application/json' \
+            -d '{"query": "Как приготовить борщ?"}' \
+            | jq -e '.grounded == false and .reason == "weak_context" and .model_used == null'
       - if: failure()
         run: docker compose logs api weaviate --tail 100
       - if: always()

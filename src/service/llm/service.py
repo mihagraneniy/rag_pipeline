@@ -14,7 +14,9 @@ class LLMService:
     def __init__(self):
         self.providers = {"local": LocalClient(), "gigachat": GigaChatClient()}
 
-    async def generate(self, prompt: str, provider: str | None = None) -> Dict[str, Any]:
+    async def generate(
+        self, prompt: str, system: str | None = None, provider: str | None = None
+    ) -> Dict[str, Any]:
         """Генерирует ответ. Без provider берётся LLM_PROVIDER из настроек.
 
         На другого провайдера сами не переключаемся: документы не должны уйти
@@ -23,7 +25,7 @@ class LLMService:
         provider = provider or settings.llm_provider
         if provider not in self.providers:
             raise ValueError(f"Неподдерживаемый провайдер: {provider}")
-        result = await self.providers[provider].generate(prompt)
+        result = await self.providers[provider].generate(prompt, system)
         logger.info(
             f"llm.done provider={provider} model={result['model']} tokens={result['tokens_used']}"
         )

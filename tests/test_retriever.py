@@ -1,13 +1,14 @@
-"""Индексация, поиск и API на подставных Weaviate и модели: сеть и torch не нужны."""
+"""Индексация и API на подставных Weaviate и модели: сеть и torch не нужны."""
 
 import asyncio
 import io
 
 import pytest
-from fastapi import Response, UploadFile
+from fastapi import HTTPException, Response, UploadFile
 
 from src.api import router as api
-from src.api.schemas import AskRequest, DocumentUploadRequest
+from src.api.schemas import DocumentUploadRequest
+from src.core.config import settings
 from src.service.rag.retriever import Retriever, embedding_text
 from src.service.rag.schemas import Chunk, Document, RetrievedChunk
 
@@ -38,7 +39,7 @@ class FakeStore:
     def count(self, document_id=None):
         return sum(len(c) for d, c in self.documents.items() if document_id in (None, d))
 
-    def search(self, vector, limit, document_id=None):
+    def search(self, query, vector, limit, alpha, document_id=None):
         chunks = [c for d, cs in self.documents.items() if document_id in (None, d) for c in cs]
         return [RetrievedChunk(**c.model_dump(), score=0.9) for c in chunks[:limit]]
 
@@ -46,7 +47,7 @@ class FakeStore:
 @pytest.fixture
 def retriever(monkeypatch) -> Retriever:
     fake = Retriever(store=FakeStore(), embedding=FakeEmbedding())
-    monkeypatch.setattr(api, "retriever", fake)
+    monkeypatch.setattr(api.pipeline, "retriever", fake)
     return fake
 
 
@@ -87,26 +88,22 @@ def test_texts_without_source_do_not_replace_each_other(retriever) -> None:
     assert retriever.store.count() == 2
 
 
-def test_ask_on_empty_base_answers_without_llm(retriever) -> None:
-    answer = asyncio.run(api.ask_question(AskRequest(query="Какая цена?"), service=None))
-    assert answer.sources == []
-    assert answer.model_used == "none"
+def test_too_big_file_is_rejected(retriever, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "max_upload_mb", 0)
+    with pytest.raises(HTTPException) as error:
+        upload("договор.txt", b"text")
+    assert error.value.status_code == 400
+    assert retriever.store.count() == 0
 
 
-def test_ask_returns_sources(retriever, monkeypatch) -> None:
-    async def generate(query, contexts, provider):
-        assert contexts == ["Цена 100 руб."]
-        return {"response": "100 руб.", "model": "fake", "tokens_used": 1}
-
-    monkeypatch.setattr(api.rag_generator, "generate", generate)
-    upload("договор.txt", "Цена 100 руб.".encode())
-    answer = asyncio.run(api.ask_question(AskRequest(query="Какая цена?"), service=None))
-    source = answer.sources[0]
-    assert (source.document_id, source.source_name, source.chunk_id) == (
-        "договор.txt",
-        "договор.txt",
-        0,
-    )
+def test_batch_upload_keeps_good_files(retriever) -> None:
+    files = [
+        UploadFile(io.BytesIO("Цена 100 руб.".encode()), filename="a.txt"),
+        UploadFile(io.BytesIO(b"x"), filename="b.exe"),
+    ]
+    report = asyncio.run(api.upload_files(files))
+    assert (report.successful, report.failed) == (1, 1)
+    assert "неподдерживаемый формат" in report.results[1].error
 
 
 def test_health_reports_unavailable_weaviate(retriever, monkeypatch) -> None:
