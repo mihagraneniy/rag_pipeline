@@ -33,15 +33,17 @@ class Source(RetrievedChunk):
     cited: bool  # модель сослалась на этот фрагмент
 
 
-# weak_context     — ничего похожего на вопрос не нашлось, LLM не вызывалась
-# not_in_documents — модель прочитала фрагменты и не нашла в них ответа
-# no_citations     — модель ответила без ссылок, такому ответу верить нельзя
-Reason = Literal["weak_context", "not_in_documents", "no_citations"]
+# Если причина есть, вместо текста модели возвращается NO_ANSWER
+# weak_context      — ничего похожего на вопрос не нашлось, LLM не вызывалась
+# not_in_documents  — модель прочитала фрагменты и не нашла в них ответа
+# no_citations      — модель ответила без ссылок
+# invalid_citations — хотя бы одна ссылка ведёт на несуществующий фрагмент
+Reason = Literal["weak_context", "not_in_documents", "no_citations", "invalid_citations"]
 
 
 class RAGAnswer(BaseModel):
     answer: str
-    grounded: bool  # ответ ссылается на найденные фрагменты
+    grounded: bool  # ссылки есть, и все ведут на найденные фрагменты
     reason: Reason | None = None  # почему grounded = false
     best_score: float | None = None
     sources: list[Source] = []

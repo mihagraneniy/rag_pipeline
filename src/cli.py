@@ -121,7 +121,7 @@ def cmd_ask(question: str, provider: str | None, no_context: bool) -> int:
             result = await pipeline.ask(question, provider=provider)
             print(f"\n{result.answer}\n")
             if not result.grounded:
-                print(f"Ответ не опирается на документы: {result.reason}")
+                print(f"Причина отказа: {result.reason}")
             for source in result.sources:
                 if source.cited:
                     print(f"[{source.number}] {source.source_name}, чанк {source.chunk_id}")

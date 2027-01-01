@@ -55,12 +55,13 @@ class SourceInfo(BaseModel):
 
 class AskResponse(BaseModel):
     answer: str = Field(description="Ответ со ссылками на фрагменты")
-    grounded: bool = Field(description="true — ответ опирается на найденные фрагменты")
+    grounded: bool = Field(description="true — все ссылки ответа ведут на найденные фрагменты")
     reason: Reason | None = Field(
         None,
         description=(
             "Почему grounded = false: weak_context — похожих документов нет, "
-            "not_in_documents — во фрагментах нет ответа, no_citations — ответ без ссылок"
+            "not_in_documents — во фрагментах нет ответа, no_citations — модель ответила "
+            "без ссылок, invalid_citations — сослалась на несуществующий фрагмент"
         ),
     )
     best_score: float | None = Field(None, description="Близость лучшего фрагмента")

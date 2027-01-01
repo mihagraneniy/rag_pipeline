@@ -9,7 +9,8 @@ from src.service.rag.pipeline import RAGPipeline
 REASONS = {
     "weak_context": "похожих документов нет, модель не вызывалась",
     "not_in_documents": "модель не нашла ответа во фрагментах",
-    "no_citations": "ответ без ссылок на фрагменты",
+    "no_citations": "модель ответила без ссылок, ответ не показан",
+    "invalid_citations": "модель сослалась на несуществующий фрагмент, ответ не показан",
 }
 
 

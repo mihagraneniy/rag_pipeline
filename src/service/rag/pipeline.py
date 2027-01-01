@@ -17,13 +17,25 @@ from src.service.rag.prompts import (
 from src.service.rag.retriever import Retriever
 from src.service.rag.schemas import RAGAnswer, RetrievedChunk, Source
 
-# [1], [1, 2], [1][2]
-_CITATION = re.compile(r"\[(\d+(?:\s*[,;]\s*\d+)*)\]")
+# [1], [1, 2], [1][2], [1-3], [Фрагмент 1]
+_CITATION = re.compile(
+    r"\[\s*(?:(?:фрагмент|источник)\w*|№)?\s*(\d+(?:\s*[,;–—-]\s*\d+)*)\s*\]", re.IGNORECASE
+)
+_RANGE = re.compile(r"(\d+)(?:\s*[–—-]\s*(\d+))?")
 
 
-def find_citations(answer: str) -> set[int]:
-    """Номера фрагментов, на которые сослалась модель."""
-    return {int(number) for group in _CITATION.findall(answer) for number in re.split(r"\D+", group)}
+def check_citations(answer: str, chunks_count: int) -> tuple[set[int], set[int]]:
+    """Номера из ссылок ответа: (существующие фрагменты, несуществующие)."""
+    cited, unknown = set(), set()
+    for group in _CITATION.findall(answer):
+        for first, last in _RANGE.findall(group):
+            start, end = int(first), int(last or first)
+            bad = {number for number in (start, end) if not 1 <= number <= chunks_count}
+            if bad or start > end:
+                unknown |= bad or {start, end}
+            else:
+                cited |= set(range(start, end + 1))
+    return cited, unknown
 
 
 def is_refusal(answer: str) -> bool:
@@ -66,13 +78,19 @@ class RAGPipeline:
             build_user_prompt(question, chunks), system=SYSTEM_PROMPT, provider=provider
         )
         answer = result["response"].strip()
-        cited = find_citations(answer) & set(range(1, len(chunks) + 1))
+        cited, unknown = check_citations(answer, len(chunks))
 
         reason = None
         if not answer or is_refusal(answer):
-            answer, reason, cited = NO_ANSWER, "not_in_documents", set()
+            reason = "not_in_documents"
+        elif unknown:
+            reason = "invalid_citations"
+            logger.warning(f"answer.invalid_citations unknown={sorted(unknown)}")
         elif not cited:
             reason = "no_citations"
+        if reason:
+            # Неподтверждённый текст модели не отдаём ни в API, ни в CLI
+            answer, cited = NO_ANSWER, set()
 
         ms = (time.perf_counter() - started) * 1000
         logger.info(
